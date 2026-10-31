@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"github.com/plusev-terminal/go-plugin-common/logging"
 	m "github.com/plusev-terminal/go-plugin-common/meta"
 	"github.com/plusev-terminal/go-plugin-common/plugin"
@@ -47,25 +49,74 @@ func (p *HeliusTaxPlugin) GetMeta() m.Meta {
 		Tags:        []string{"solana", "helius", "crypto", "tax", "import"},
 		Resources: m.ResourceAccess{
 			AllowedNetworkTargets: []m.NetworkTargetRule{
-				{Pattern: "https://api-mainnet.helius-rpc.com/*"},
-				{Pattern: "https://mainnet.helius-rpc.com/*"},
-				{Pattern: "https://api.mainnet-beta.solana.com/*"},
+				{
+					Pattern: "https://api-mainnet.helius-rpc.com/*",
+					// Enhanced Transactions API (GET /v0/addresses/...): shares the
+					// "DAS & Enhanced APIs" budget — 2 requests/s on the Free plan,
+					// per API key.
+					// Source (retrieved 2026-10-31):
+					//   - https://www.helius.dev/docs/billing/rate-limits (Standard Rate Limits)
+					Limits: []m.RateLimitRule{
+						// 2 rps "DAS & Enhanced APIs", Free plan, per key: https://www.helius.dev/docs/billing/rate-limits
+						m.NewRateLimitRule("enhanced", 2, time.Second).
+							WithLabel("Enhanced API (free plan)").
+							PerCredential().
+							ForPaths("/v0/"),
+					},
+				},
+				{
+					Pattern: "https://mainnet.helius-rpc.com/*",
+					// JSON-RPC over "/" carries two Free-plan budgets: standard RPC
+					// 10 requests/s, DAS 2 requests/s (both per API key). PerKey keys
+					// the DAS rule on the JSON-RPC method so getAssetBatch gets
+					// exactly its 2 rps budget; the plain RPC methods share the
+					// 10 rps rule and additionally fall under a 2 rps per-method cap
+					// (conservative: the docs keep separate buckets, but DAS and RPC
+					// ride the same path so a rule cannot target only getAssetBatch).
+					// Source (retrieved 2026-10-31):
+					//   - https://www.helius.dev/docs/billing/rate-limits (Standard Rate Limits)
+					Limits: []m.RateLimitRule{
+						// 10 rps RPC, Free plan, per key: https://www.helius.dev/docs/billing/rate-limits
+						m.NewRateLimitRule("rpc", 10, time.Second).
+							WithLabel("RPC (free plan)").
+							PerCredential(),
+						// 2 rps DAS, Free plan, per key: https://www.helius.dev/docs/billing/rate-limits
+						m.NewRateLimitRule("das", 2, time.Second).
+							WithLabel("DAS API (free plan)").
+							PerCredential().
+							PerKey(),
+					},
+				},
+				{
+					Pattern: "https://api.mainnet-beta.solana.com/*",
+					// Public Solana RPC (no API key; used only for closed stake
+					// accounts), limited per IP: 100 requests per 10 s overall and
+					// 40 requests per 10 s for a single RPC method. PerKey keys the
+					// second rule on the JSON-RPC method.
+					// Source (retrieved 2026-10-31):
+					//   - https://solana.com/docs/references/clusters (Rate Limits)
+					Limits: []m.RateLimitRule{
+						// 100 requests/10 s per IP: https://solana.com/docs/references/clusters
+						m.NewRateLimitRule("total", 100, 10*time.Second).
+							WithLabel("Public RPC total (per IP)"),
+						// 40 requests/10 s per method per IP: https://solana.com/docs/references/clusters
+						m.NewRateLimitRule("per-method", 40, 10*time.Second).
+							WithLabel("Public RPC per method (per IP)").
+							PerKey(),
+					},
+				},
 			},
 		},
 		Features: []string{},
 	}
 }
 
-// GetRateLimits returns rate limit definitions for the Helius API.
+// GetRateLimits intentionally returns no legacy per-command limits: the Helius
+// and public Solana RPC budgets are declared as manifest Limits on the network
+// targets above, and an empty slice opts out of the legacy layer so requests
+// are not double-throttled.
 func (p *HeliusTaxPlugin) GetRateLimits() []plugin.RateLimit {
-	return []plugin.RateLimit{
-		{
-			Command: tax.CMD_START_IMPORT,
-			Scope:   []plugin.RateLimitScope{plugin.RateLimitScopeAPIKey},
-			RPS:     plugin.CalculateRPS(10, 1),
-			Burst:   1,
-		},
-	}
+	return []plugin.RateLimit{}
 }
 
 // GetConfigFields returns the configuration fields needed by this plugin.

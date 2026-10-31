@@ -5,7 +5,7 @@ go 1.25.1
 replace github.com/plusev-terminal/go-plugin-common => ../plusev/go-plugin-common
 
 require (
-	github.com/plusev-terminal/go-plugin-common v0.0.0-00010101000000-000000000000
+	github.com/plusev-terminal/go-plugin-common v1.15.0
 	github.com/shopspring/decimal v1.4.0
 )
 
